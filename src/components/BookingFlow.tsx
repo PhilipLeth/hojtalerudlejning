@@ -1691,6 +1691,30 @@ export default function BookingFlow({
     if (cartItems.length === 0) setStep(1);
   }
 
+  /**
+   * Produktvalget på trin 1 skal LÆGGE TIL, ikke bytte ud. Chippen på
+   * datotrinnet sender kunden tilbage hertil for at hente endnu et produkt,
+   * og før røg det igangværende produkt med i byttet: fem varer i kurven
+   * blev til én (Frederiks mail 9. dec 2026). Samme regel som ?product= fra
+   * produktsiderne: det, der er i gang, lægges i kurven først. Vil man af
+   * med det, står det med et kryds i kurven.
+   */
+  function vælgProdukt(id: string) {
+    if (speaker === id) { nextStep(); return; }
+    if (speaker) stashSelectionToCart();
+    setSpeaker(id);
+    nextStep();
+  }
+
+  /** "Kun lys"/"Kun røg" på trin 1: samme regel, kørslen følger ordren */
+  function vælgKunEffekt(addonId: string) {
+    if (isEffectsOnly && selectedAddons.includes(addonId)) { nextStep(); return; }
+    if (speaker) stashSelectionToCart();
+    setSpeaker("effects-only");
+    setSelectedAddons((prev) => [...prev.filter((x) => DELIVERY_IDS.includes(x)), addonId]);
+    nextStep();
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     try {requireDjGear([...(speaker?[speaker]:[]),...selectedAddons,...cartItems.map(c=>c.productId)]);} catch {setError(locale==="en"?"Choose DJ equipment before booking.":"Vælg gear til DJ’en før booking.");setStep(3);return;}
@@ -2244,6 +2268,25 @@ export default function BookingFlow({
         {step === 1 && (
           <div className="space-y-4">
             <h2 className="text-center text-2xl font-bold">{s.step1Title}</h2>
+            {/* Kommer man hertil med noget i kurven, skal det stå her — ellers
+                ligner et nyt valg en ombytning, og kunden tror det første er væk */}
+            {cartCount > 0 && (
+              <>
+                <p className="text-center text-sm text-white/50">
+                  {locale === "en" ? "Pick more for your cart, or go back to the dates." : "Vælg mere til kurven, eller gå tilbage til datoerne."}
+                </p>
+                <KurvListe />
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="rounded-full border border-brand-500/30 bg-brand-500/10 px-4 py-1.5 text-sm font-semibold text-brand-400 transition hover:bg-brand-500/20"
+                  >
+                    {locale === "en" ? "Back to dates" : "Tilbage til datoerne"}
+                  </button>
+                </div>
+              </>
+            )}
 
             <PickupInfo locale={locale} />
 
@@ -2252,10 +2295,7 @@ export default function BookingFlow({
                 return (
                   <button
                     key={sp.id}
-                    onClick={() => {
-                      setSpeaker(sp.id);
-                      nextStep();
-                    }}
+                    onClick={() => vælgProdukt(sp.id)}
                     className={`group w-full overflow-hidden rounded-2xl text-left transition active:scale-[0.98] ${
                       speaker === sp.id ? "glass-selected" : "glass hover:border-white/20"
                     }`}
@@ -2309,11 +2349,7 @@ export default function BookingFlow({
               <div className="grid grid-cols-2 gap-3">
                 {/* Lights only */}
                 <button
-                  onClick={() => {
-                    setSpeaker("effects-only");
-                    setSelectedAddons(["lys"]);
-                    nextStep();
-                  }}
+                  onClick={() => vælgKunEffekt("lys")}
                   className="rounded-xl border border-dashed border-white/15 p-3 text-center transition active:scale-[0.98] hover:border-brand-500/40 hover:bg-white/[0.02]"
                 >
                   <img loading="lazy" decoding="async" src="/images/product-lys-v4-white.webp" srcSet={thumbSrcSet("/images/product-lys-v4-white.webp")} sizes={THUMB_IMAGE_SIZES} alt="Lysbar med LED-lamper og centereffekt" className="mx-auto h-12 w-12 object-contain rounded-lg" />
@@ -2327,11 +2363,7 @@ export default function BookingFlow({
 
                 {/* Fog only */}
                 <button
-                  onClick={() => {
-                    setSpeaker("effects-only");
-                    setSelectedAddons(["rog"]);
-                    nextStep();
-                  }}
+                  onClick={() => vælgKunEffekt("rog")}
                   className="rounded-xl border border-dashed border-white/15 p-3 text-center transition active:scale-[0.98] hover:border-brand-500/40 hover:bg-white/[0.02]"
                 >
                   <img loading="lazy" decoding="async" src="/images/product-rog-v2-white.webp" srcSet={thumbSrcSet("/images/product-rog-v2-white.webp")} sizes={THUMB_IMAGE_SIZES} alt="Røgmaskine til fest" className="mx-auto h-12 w-12 object-contain rounded-lg" />
@@ -2354,10 +2386,7 @@ export default function BookingFlow({
                   {rentalProducts.filter((rp) => !rp.bundle).map((rp) => (
                     <button
                       key={rp.id}
-                      onClick={() => {
-                        setSpeaker(rp.id);
-                        nextStep();
-                      }}
+                      onClick={() => vælgProdukt(rp.id)}
                       className={`rounded-xl border p-3 text-center transition active:scale-[0.98] ${
                         speaker === rp.id
                           ? "border-brand-500 bg-brand-500/10"
@@ -2520,11 +2549,31 @@ export default function BookingFlow({
                     locale={locale}
                   />
                 ))}
-              {pickupDate && returnDate && !isEffectsOnly && (
-                <div className="flex justify-between mt-3 pt-3 border-t border-white/10">
-                  <span className="text-white/50">{s.price}, {locale === "en" ? "whole rental" : "hele lejeperioden"} ({rentalDays} {rentalDays === 1 ? s.day : s.days})</span>
-                  <span className="text-brand-400 font-bold">{speakerPrice} kr</span>
-                </div>
+              {/* Hele kurven, ikke kun hovedproduktet: fem varer i kurven og
+                  "500 kr" hernede var det, Frederik reagerede på. Beløbet
+                  følger − antal + med det samme, og linjen står også når
+                  kurven kun har tilvalg (røgmaskine alene). */}
+              {pickupDate && returnDate && cartCount > 0 && (
+                <>
+                  <div className="flex justify-between mt-3 pt-3 border-t border-white/10">
+                    <span className="text-white/50">{s.price}, {locale === "en" ? "whole rental" : "hele lejeperioden"} ({rentalDays} {rentalDays === 1 ? s.day : s.days})</span>
+                    <span className={outsideFee > 0 ? "text-white font-medium" : "text-brand-400 font-bold"}>{discountedSubtotal} kr</span>
+                  </div>
+                  {/* Gule datoer koster 200 kr pr. aftale; det skal stå for sig,
+                      så varernes pris ikke ser forkert ud */}
+                  {outsideFee > 0 && (
+                    <>
+                      <div className="flex justify-between mt-2 text-amber-900">
+                        <span>{outsideFeeLabel(locale)}</span>
+                        <span>{outsideFee} kr</span>
+                      </div>
+                      <div className="flex justify-between mt-2 pt-2 border-t border-white/10">
+                        <span className="text-white/50">{s.total}</span>
+                        <span className="text-brand-400 font-bold">{total} kr</span>
+                      </div>
+                    </>
+                  )}
+                </>
               )}
             </div>
 

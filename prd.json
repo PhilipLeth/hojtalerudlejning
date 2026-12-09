@@ -4510,5 +4510,20 @@
     "deployment": "https://9572069d.speaker-rental.pages.dev",
     "produktion": "https://lejhojtaler.dk",
     "kommunikation": "Frederik orienteret i Gmail-tråd1a218df555c0f1dc, sendt besked1a21982486f7c6a2 til lejhojtaler@gmail.com. Kundens egen faktura er ikke sendt af denne chat."
+  },
+  "kurv_trin1_og_total_2026_12_09": {
+    "status": "live",
+    "bestilt": "Frederik 9. december (mail 'Kurven lejhøjtaler'): svært at handle flere produkter uden at de forsvinder; forkert samlet pris, der ikke regnes ud løbende",
+    "aarsag": [
+      "Chippen med produktnavnet på datotrinnet sender til produktvalget (trin 1), og dér BYTTEDE et klik hovedproduktet ud i stedet for at lægge det i kurven. 'Kun lys'/'Kun røg' nulstillede oven i købet alle tilvalg. ?product= fra produktsiderne gjorde det rigtigt (kurv_bevarer_produkter), trin 1 gjorde ikke.",
+      "Prislinjen 'Pris, hele lejeperioden' under kalenderen viste speakerPrice, altså kun hovedproduktet. Frederiks skærmbillede: fem varer i kurven, 500 kr i linjen. Den stod slet ikke, når kurven kun havde tilvalg."
+    ],
+    "loesning": [
+      "vælgProdukt()/vælgKunEffekt() på trin 1: er der et produkt i gang, lægges det i kurven først (stashSelectionToCart), samme produkt igen giver ingen dublet, kørsel følger ordren.",
+      "Kurven vises også på trin 1, når den har indhold, med 'Tilbage til datoerne', så et nyt valg ikke ligner en ombytning.",
+      "Prislinjen på trin 2 viser total for hele kurven, følger − antal + med det samme og står også ved tilvalg alene. Dansk og engelsk."
+    ],
+    "tests": "src/__tests__/kurv-flere-produkter.test.tsx",
+    "ikke_aendret": "Draweren og trin 3/4 regnede allerede hele kurven; serverens prisberegning er urørt."
   }
 }
