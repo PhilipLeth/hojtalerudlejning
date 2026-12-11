@@ -4540,5 +4540,20 @@
     ],
     "tests": "src/__tests__/kurv-flere-produkter.test.tsx",
     "ikke_aendret": "Draweren og trin 3/4 regnede allerede hele kurven; serverens prisberegning er urørt."
+  },
+  "ordre_gebyr_fjernes_og_fri_linje_2026_12_11": {
+    "status": "live",
+    "bestilt": "Frederik 10. december (mail fra lejhojtaler@gmail.com med skærmbillede af Ret ordre): fjerne gebyret på 200 kr på en ordre, og sætte en selvvalgt pris på levering, opsætning, nedtagning og afhentning",
+    "aarsag": [
+      "Gebyret 'Andre ind-/udleveringstider (200 kr pr. gang)' regnes af datoerne (editedHandoverFee) både i modalen og på serveren og kunne ikke slås fra. Eneste udvej var 'Aftalt pris', som overskriver hele summen med ét tal, så hverken opsætning eller gebyr stod nogen steder på aftalen eller fakturaen.",
+      "Kataloget har ingen vare for opsætning/nedtagning til en aftalt pris, og en linje uden produkt-id blev til en død 'ikke i kataloget'-linje."
+    ],
+    "loesning": [
+      "Ret ordre: knappen 'Fjern gebyret' ved gebyrlinjen (og 'Gendan gebyret'). Serveren får waiveFee, sætter outsideHoursFee=0 og outsideHoursFeeWaived=true på ordren, og skriver det i orderLog. Hakket huskes næste gang ordren åbnes.",
+      "Fri linje med egen pris: tekstfelt forudfyldt med 'Levering, opsætning, nedtagning og afhentning' + prisfelt + Tilføj. Linjen ligger på ordren som cartItem {name, price, custom:true} uden produkt-id, kan rettes og fjernes igen, og rabatkoden rører ikke den aftalte pris. Serveren validerer med parseCustomLines (tekst ≤120 tegn, pris 0..MAX_ORDER_TOTAL); prisen kommer fra admin bevidst, som den aftalte totalpris, bag admin-login.",
+      "Fakturaen (standardlinjer uden admins egne) viser 'Leje: …', de frie linjer og gebyret som egne linjer, så kunden kan se hvad opsætningen kostede. Aftalemailen og lejesedlen læser cartItems og viser linjen automatisk."
+    ],
+    "tests": "src/__tests__/ret-ordre-gebyr-og-fri-linje.test.tsx",
+    "ikke_aendret": "Kundens eget bookingflow og serverens prisberegning ved booking er urørt; gebyret opkræves stadig automatisk, det er kun admin der kan slå det fra på den enkelte ordre."
   }
 }

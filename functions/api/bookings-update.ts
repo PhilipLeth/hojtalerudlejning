@@ -14,13 +14,7 @@ import { paymentMail, sendOwnerMail } from "./_lib/ownerMail";
 import { requireAdmin } from "./_lib/adminAuth";
 import { loadPriceTable, medPeriodePriser } from "./_lib/pricing";
 import { bundleIncludesDelivery, isDeliveryAddon, rentalProducts as defaultRentals } from "../../src/lib/products";
-import {
-  MAX_ORDER_TOTAL,
-  legacyLinesOf,
-  parseOrderItems,
-  rebuildOrder,
-  type CatalogEntry,
-} from "../../src/lib/orderEdit";
+import { MAX_ORDER_TOTAL, legacyLinesOf, parseOrderItems, rebuildOrder, type CatalogEntry, parseCustomLines } from "../../src/lib/orderEdit";
 import { loadSiteSettings, mailFooter } from "./_lib/siteSettings";
 import { TIMEOUT_MAIL_MS, timeoutSignal } from "../../src/lib/fetchTimeout";
 import { editedHandoverFee } from "../../src/lib/bookingPolicy";
@@ -178,6 +172,10 @@ interface UpdateBody {
   items?: unknown;
   /** edit_order: tekster på linjer uden produkt-id, som skal blive stående */
   legacy?: unknown;
+  /** Frie linjer med tekst og aftalt pris — valideres i parseCustomLines */
+  custom?: unknown;
+  /** Gebyret for andre ind-/udleveringstider er fjernet på ordren */
+  waiveFee?: boolean;
   /** edit_order: aftalt pris i kr — null nulstiller til katalogets sum */
   manualTotal?: number | null;
   /** edit_order: send den rettede aftale til kunden på mail */
@@ -488,11 +486,24 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           manualTotal = beloeb;
         }
 
-        const outsideHoursFee = editedHandoverFee(booking, (await loadSiteSettings(context.env.BOOKINGS)).hours, parsed.items.map(item => item.id));
+        // Frie linjer: admin skriver selv tekst og pris (fx opsætning til en
+        // aftalt pris). Prisen kommer fra klienten her — bevidst, som den
+        // aftalte totalpris, og kun bag admin-login.
+        const frie = parseCustomLines(body.custom);
+        if ("error" in frie) {
+          return new Response(JSON.stringify({ error: frie.error }), { status: 400, headers: corsHeaders });
+        }
+
+        // Gebyret for andre ind-/udleveringstider regnes af datoerne, men kan
+        // slås fra på ordren, når det er aftalt sådan med kunden.
+        const gebyrFjernet = body.waiveFee === true;
+        const beregnetGebyr = editedHandoverFee(booking, (await loadSiteSettings(context.env.BOOKINGS)).hours, parsed.items.map(item => item.id));
+        const outsideHoursFee = gebyrFjernet ? 0 : beregnetGebyr;
         const { order, ukendte } = rebuildOrder(parsed.items, lookup, {
           discountPct: booking.discount?.pct,
           outsideHoursFee,
           legacy,
+          custom: frie.custom,
           manualTotal,
         });
         if (ukendte.length) {
@@ -501,7 +512,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
             { status: 400, headers: corsHeaders },
           );
         }
-        if (parsed.items.length === 0 && legacy.length === 0) {
+        if (parsed.items.length === 0 && legacy.length === 0 && frie.custom.length === 0) {
           return new Response(JSON.stringify({ error: "En ordre skal have mindst én varelinje" }), {
             status: 400,
             headers: corsHeaders,
@@ -519,7 +530,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         booking.addonIds = order.addonIds;
         booking.total = order.total;
         booking.totalManual = manualTotal !== null;
-        if (booking.outsideHoursFee !== undefined) booking.outsideHoursFee = outsideHoursFee;
+        const foerGebyrFjernet = booking.outsideHoursFeeWaived === true;
+        if (booking.outsideHoursFee !== undefined || gebyrFjernet) booking.outsideHoursFee = outsideHoursFee;
+        if (gebyrFjernet) booking.outsideHoursFeeWaived = true;
+        else delete booking.outsideHoursFeeWaived;
+        if (gebyrFjernet !== foerGebyrFjernet) {
+          aendringer.push(gebyrFjernet ? "Gebyr for andre ind-/udleveringstider fjernet" : "Gebyr for andre ind-/udleveringstider sat på igen");
+        }
 
         // Kørslen står to steder: som tilvalg og som deliveryOptionId, der
         // afgør hvad bekræftelsesmailen skriver om hentested. Fjernes eller

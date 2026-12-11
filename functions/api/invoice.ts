@@ -60,6 +60,30 @@ async function nextInvoiceNumber(kv: KVNamespace): Promise<string> {
   return `${year}-${String(next).padStart(3, "0")}`;
 }
 
+/**
+ * Fakturaens linjer, når admin ikke har skrevet sine egne: lejen som én linje,
+ * og ved siden af den det der er aftalt særskilt — frie linjer (fx opsætning
+ * til en aftalt pris) og gebyret for andre ind-/udleveringstider. Så kan
+ * kunden se, hvad opsætningen kostede, i stedet for ét samlet tal.
+ */
+function standardLinjer(booking: Record<string, unknown>, total: number): InvoiceLine[] {
+  const leje = `Leje: ${booking.speaker || "udstyr"}`;
+  if (booking.totalManual) return [{ label: leje, qty: 1, amount: total }];
+
+  const ekstra: InvoiceLine[] = [];
+  for (const item of (booking.cartItems as Array<{ name?: string; price?: number; custom?: boolean }>) || []) {
+    if (item?.custom && item.name && Number.isFinite(item.price) && Number(item.price) > 0) {
+      ekstra.push({ label: String(item.name), qty: 1, amount: Math.round(Number(item.price)) });
+    }
+  }
+  const gebyr = Number(booking.outsideHoursFee) || 0;
+  if (gebyr > 0) ekstra.push({ label: outsideFeeLabel(), qty: 1, amount: gebyr });
+
+  const ekstraSum = ekstra.reduce((sum, l) => sum + (l.amount ?? 0), 0);
+  if (!ekstra.length || ekstraSum > total) return [{ label: leje, qty: 1, amount: total }];
+  return [{ label: leje, qty: 1, amount: total - ekstraSum }, ...ekstra];
+}
+
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAdmin(context, cors);
   if (auth instanceof Response) return auth;
@@ -107,9 +131,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           qty: Math.max(1, Math.round(Number(l.qty) || 1)),
           amount: typeof l.amount === "number" ? Math.round(l.amount) : undefined,
         }))
-      : !booking.totalManual && booking.outsideHoursFee > 0 && booking.outsideHoursFee <= total
-        ? [{ label: `Leje: ${booking.speaker || "udstyr"}`, qty: 1, amount: total - booking.outsideHoursFee }, { label: outsideFeeLabel(), qty: 1, amount: booking.outsideHoursFee }]
-        : [{ label: `Leje: ${booking.speaker || "udstyr"}`, qty: 1, amount: total }];
+      : standardLinjer(booking, total);
 
   const mailData = {
     invoiceNumber: number,

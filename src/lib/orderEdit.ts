@@ -44,11 +44,27 @@ export interface LegacyLine {
   kind: "kurv" | "tilvalg";
 }
 
+/**
+ * En fri linje admin selv har skrevet på ordren: "Levering, opsætning,
+ * nedtagning og afhentning" til en aftalt pris, som kataloget ikke har.
+ * Den ligger på ordren som en kurv-vare uden produkt-id, men mærket `custom`,
+ * så den kan rettes igen i stedet for at blive til en død linje.
+ */
+export interface CustomLine {
+  label: string;
+  /** Pris i kr, skrevet af admin */
+  price: number;
+}
+
+export const MAX_CUSTOM_LABEL = 120;
+/** Det admin skriver først, når der skal en fri linje på — kan rettes */
+export const DEFAULT_CUSTOM_LABEL = "Levering, opsætning, nedtagning og afhentning";
+
 export interface RebuiltOrder {
   speaker: string;
   speakerId: string;
   speakerSize: string;
-  cartItems: Array<{ name: string; price: number; productId?: string }>;
+  cartItems: Array<{ name: string; price: number; productId?: string; custom?: true }>;
   addons: string[];
   addonIds: string[];
   /** Summen af linjerne, før rabatkode */
@@ -90,6 +106,28 @@ export function parseOrderItems(raw: unknown): { items: OrderItem[] } | { error:
 }
 
 /**
+ * Læs og valider de frie linjer fra et request. Her kommer prisen fra
+ * klienten med vilje: det er admin, der har aftalt den, præcis som den
+ * aftalte totalpris. Endpointet kræver admin-login.
+ */
+export function parseCustomLines(raw: unknown): { custom: CustomLine[] } | { error: string } {
+  if (raw === undefined || raw === null) return { custom: [] };
+  if (!Array.isArray(raw)) return { error: "De frie linjer skal sendes som en liste" };
+  if (raw.length > MAX_ORDER_LINES) return { error: `Højst ${MAX_ORDER_LINES} frie linjer på en ordre` };
+  const custom: CustomLine[] = [];
+  for (const row of raw) {
+    const label = String((row as { label?: unknown } | null)?.label ?? "").trim();
+    const price = Math.round(Number((row as { price?: unknown } | null)?.price));
+    if (!label || label.length > MAX_CUSTOM_LABEL) return { error: `En fri linje skal have en tekst på højst ${MAX_CUSTOM_LABEL} tegn` };
+    if (!Number.isFinite(price) || price < 0 || price > MAX_ORDER_TOTAL) {
+      return { error: `Prisen på "${label}" skal være mellem 0 og ${MAX_ORDER_TOTAL} kr` };
+    }
+    custom.push({ label, price });
+  }
+  return { custom };
+}
+
+/**
  * Byg ordren op fra varelinjer. Første højtaler/produkt bliver hovedproduktet
  * (det er det felt resten af systemet læser i mails, SMS og på lejesedlen),
  * resten lægger sig som ekstra produkter, og tilvalg bliver til addons.
@@ -100,7 +138,14 @@ export function parseOrderItems(raw: unknown): { items: OrderItem[] } | { error:
 export function rebuildOrder(
   items: OrderItem[],
   lookup: (id: string) => CatalogEntry | undefined,
-  opts: { discountPct?: number; legacy?: LegacyLine[]; manualTotal?: number | null; outsideHoursFee?: number } = {},
+  opts: {
+    discountPct?: number;
+    legacy?: LegacyLine[];
+    /** Frie linjer med aftalt pris — rabatkoden rører dem ikke */
+    custom?: CustomLine[];
+    manualTotal?: number | null;
+    outsideHoursFee?: number;
+  } = {},
 ): { order: RebuiltOrder; ukendte: string[] } {
   const ukendte: string[] = [];
   const produkter: Array<{ entry: CatalogEntry; qty: number }> = [];
@@ -164,10 +209,20 @@ export function rebuildOrder(
     ? subtotal - Math.round(subtotal * pct) / 100
     : subtotal;
 
+  // Frie linjer er en aftalt pris på fx opsætning — den er aftalt i kroner,
+  // så en rabatkode på udstyret skal ikke æde af den
+  let frie = 0;
+  for (const line of opts.custom || []) {
+    const price = Number.isFinite(line.price) ? Math.round(line.price) : 0;
+    cartItems.push({ name: line.label, price, custom: true });
+    frie += price;
+  }
+  subtotal += frie;
+
   const manuel = opts.manualTotal;
   const total = typeof manuel === "number" && Number.isFinite(manuel) && manuel >= 0
     ? Math.round(manuel)
-    : rabatteret + (opts.outsideHoursFee ?? 0);
+    : rabatteret + frie + (opts.outsideHoursFee ?? 0);
 
   return {
     order: { speaker, speakerId, speakerSize, cartItems, addons, addonIds, subtotal, total },
@@ -181,14 +236,15 @@ export function orderItemsFromBooking(
     speaker?: string;
     speakerId?: string;
     speakerSize?: string;
-    cartItems?: Array<{ name?: string; price?: number; productId?: string; quantity?: number }>;
+    cartItems?: Array<{ name?: string; price?: number; productId?: string; quantity?: number; custom?: boolean }>;
     addons?: string[];
     addonIds?: string[];
   },
   lookup: (id: string) => CatalogEntry | undefined,
-): { items: OrderItem[]; legacy: LegacyLine[] } {
+): { items: OrderItem[]; legacy: LegacyLine[]; custom: CustomLine[] } {
   const items: OrderItem[] = [];
   const legacy: LegacyLine[] = [];
+  const custom: CustomLine[] = [];
 
   const tilfoej = (id: string | undefined, fallback: LegacyLine) => {
     const entry = id ? lookup(id) : undefined;
@@ -208,6 +264,11 @@ export function orderItemsFromBooking(
 
   for (const item of b.cartItems || []) {
     if (!item?.name && !item?.productId) continue;
+    // Admins egne linjer kommer tilbage som frie linjer, så prisen kan rettes
+    if (item.custom && !item.productId) {
+      custom.push({ label: String(item.name ?? ""), price: Number.isFinite(item.price) ? Number(item.price) : 0 });
+      continue;
+    }
     const quantity = Math.max(1, Math.min(MAX_ORDER_QTY, Math.floor(item.quantity ?? 1)));
     for (let n = 0; n < quantity; n++) {
     tilfoej(item.productId, {
@@ -224,7 +285,7 @@ export function orderItemsFromBooking(
     tilfoej(ids[i], { label: String(label ?? ""), kind: "tilvalg" });
   });
 
-  return { items, legacy };
+  return { items, legacy, custom };
 }
 
 /**

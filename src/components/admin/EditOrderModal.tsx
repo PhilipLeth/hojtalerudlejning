@@ -18,10 +18,13 @@ import { adminFetch } from "@/lib/useAdminAuth";
 import { useSiteSettings } from "@/lib/useSiteSettings";
 import { editedHandoverFee, outsideFeeLabel } from "@/lib/bookingPolicy";
 import {
+  DEFAULT_CUSTOM_LABEL,
+  MAX_CUSTOM_LABEL,
   MAX_ORDER_QTY,
   orderItemsFromBooking,
   rebuildOrder,
   type CatalogEntry,
+  type CustomLine,
   type LegacyLine,
   type OrderItem,
 } from "@/lib/orderEdit";
@@ -38,12 +41,14 @@ export interface EditableBooking {
   speaker?: string;
   speakerId?: string;
   speakerSize?: string;
-  cartItems?: Array<{ name?: string; price?: number; productId?: string }>;
+  cartItems?: Array<{ name?: string; price?: number; productId?: string; custom?: boolean }>;
   addons?: string[];
   addonIds?: string[];
   total?: number;
   totalManual?: boolean;
   outsideHoursFee?: number;
+  /** Admin har fjernet gebyret for andre ind-/udleveringstider på denne ordre */
+  outsideHoursFeeWaived?: boolean;
   pickupDay?: string;
   returnDay?: string;
   pickupSlot?: string;
@@ -111,7 +116,13 @@ function Editor({
 
   const [items, setItems] = useState<OrderItem[]>([]);
   const [legacy, setLegacy] = useState<LegacyLine[]>([]);
+  const [custom, setCustom] = useState<CustomLine[]>([]);
   const [seeded, setSeeded] = useState(false);
+  // Gebyret for andre ind-/udleveringstider regnes af datoerne, men Frederik
+  // skal kunne slå det fra på den enkelte ordre, når det er aftalt sådan
+  const [fjernGebyr, setFjernGebyr] = useState(!!booking.outsideHoursFeeWaived);
+  const [friTekst, setFriTekst] = useState(DEFAULT_CUSTOM_LABEL);
+  const [friPris, setFriPris] = useState("");
   const [contact, setContact] = useState({
     name: booking.name ?? "",
     company: booking.company ?? "",
@@ -137,6 +148,7 @@ function Editor({
     const start = orderItemsFromBooking(booking, lookup);
     setItems(start.items);
     setLegacy(start.legacy);
+    setCustom(start.custom);
     setSeeded(true);
   }, [seeded, entries.length, booking, lookup]);
 
@@ -149,15 +161,17 @@ function Editor({
   }, [onClose]);
 
   const manualTotal = manuel ? Number(manuelBeloeb.replace(",", ".")) : null;
-  const outsideHoursFee = editedHandoverFee(booking, hours, items.map(item => item.id));
+  const beregnetGebyr = editedHandoverFee(booking, hours, items.map(item => item.id));
+  const outsideHoursFee = fjernGebyr ? 0 : beregnetGebyr;
   const { order } = useMemo(
     () => rebuildOrder(items, lookup, {
       discountPct: booking.discount?.pct,
       outsideHoursFee,
       legacy,
+      custom,
       manualTotal: manuel && Number.isFinite(manualTotal) ? manualTotal : null,
     }),
-    [items, lookup, legacy, booking.discount, manuel, manualTotal, outsideHoursFee],
+    [items, lookup, legacy, custom, booking.discount, manuel, manualTotal, outsideHoursFee],
   );
 
   const setQty = (id: string, qty: number) => {
@@ -177,6 +191,16 @@ function Editor({
     setSoeg("");
   };
 
+  const friPrisTal = Math.round(Number(friPris.replace(",", ".")));
+  const friLinjeOk = friTekst.trim().length > 0 && friTekst.trim().length <= MAX_CUSTOM_LABEL && friPris.trim() !== "" && Number.isFinite(friPrisTal) && friPrisTal >= 0;
+
+  const tilfoejFriLinje = () => {
+    if (!friLinjeOk) return;
+    setCustom((prev) => [...prev, { label: friTekst.trim(), price: friPrisTal }]);
+    setFriPris("");
+    setFejl("");
+  };
+
   const traef = useMemo(() => {
     const q = soeg.trim().toLowerCase();
     if (!q) return [];
@@ -188,8 +212,12 @@ function Editor({
       setFejl("Navnet må ikke være tomt");
       return;
     }
-    if (items.length === 0 && legacy.length === 0) {
+    if (items.length === 0 && legacy.length === 0 && custom.length === 0) {
       setFejl("Ordren skal have mindst én varelinje");
+      return;
+    }
+    if (custom.some((l) => !Number.isFinite(l.price) || l.price < 0)) {
+      setFejl("Hver fri linje skal have en pris i kr");
       return;
     }
     if (manuel && !Number.isFinite(manualTotal)) {
@@ -207,6 +235,8 @@ function Editor({
         contact,
         items,
         legacy: legacy.map((l) => l.label),
+        custom,
+        waiveFee: fjernGebyr,
         manualTotal: manuel ? manualTotal : null,
         notify,
       }),
@@ -290,7 +320,7 @@ function Editor({
 
         {/* ── Varerne ── */}
         <div style={{ ...label, marginTop: "16px", marginBottom: "6px" }}>Varer på ordren</div>
-        {linjer.length === 0 && legacy.length === 0 && (
+        {linjer.length === 0 && legacy.length === 0 && custom.length === 0 && (
           <div style={{ fontSize: "13px", color: "#c0392b" }}>Ordren er tom — tilføj mindst én vare.</div>
         )}
         {linjer.map(({ item, entry }) => (
@@ -340,6 +370,35 @@ function Editor({
           </div>
         ))}
 
+        {/* Frie linjer: opsætning, nedtagning og andet der er aftalt til en
+            pris, kataloget ikke har. Prisen kan rettes direkte på linjen. */}
+        {custom.map((l, i) => (
+          <div key={`fri-${i}`} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "6px 0", borderBottom: "1px solid #f0f0f0", fontSize: "13px" }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {l.label}
+              <span style={{ color: "#bbb", fontSize: "11px" }}> · fri linje</span>
+            </span>
+            <input
+              aria-label={`Pris for ${l.label}`}
+              value={String(l.price)}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value.replace(",", ".")));
+                setCustom((prev) => prev.map((x, n) => (n === i ? { ...x, price: Number.isFinite(v) && v >= 0 ? v : 0 } : x)));
+              }}
+              inputMode="numeric"
+              style={{ ...felt, width: "84px", padding: "4px 8px", textAlign: "right" }}
+            />
+            <span style={{ color: "#555" }}>kr</span>
+            <button
+              aria-label={`Fjern ${l.label}`}
+              onClick={() => setCustom((prev) => prev.filter((_, n) => n !== i))}
+              style={{ ...knap, padding: "2px 8px", color: "#c0392b", borderColor: "#f0c8c2" }}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+
         {/* ── Tilføj ── */}
         <div style={{ marginTop: "12px" }}>
           <label htmlFor="tilfoej-vare" style={label}>Tilføj vare</label>
@@ -372,6 +431,35 @@ function Editor({
           )}
         </div>
 
+        {/* ── Fri linje med selvvalgt pris ── */}
+        <div style={{ marginTop: "12px" }}>
+          <label htmlFor="fri-linje-tekst" style={label}>Fri linje med egen pris</label>
+          <div style={{ display: "flex", gap: "6px", marginTop: "4px", alignItems: "center" }}>
+            <input
+              id="fri-linje-tekst"
+              value={friTekst}
+              onChange={(e) => setFriTekst(e.target.value)}
+              maxLength={MAX_CUSTOM_LABEL}
+              style={{ ...felt, flex: 1, minWidth: 0 }}
+            />
+            <input
+              aria-label="Pris for fri linje i kr"
+              value={friPris}
+              onChange={(e) => setFriPris(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); tilfoejFriLinje(); } }}
+              placeholder="kr"
+              inputMode="numeric"
+              style={{ ...felt, width: "84px", textAlign: "right" }}
+            />
+            <button onClick={tilfoejFriLinje} disabled={!friLinjeOk} style={{ ...knap, padding: "8px 12px", opacity: friLinjeOk ? 1 : 0.5 }}>
+              Tilføj
+            </button>
+          </div>
+          <div style={{ fontSize: "11px", color: "#999", marginTop: "3px" }}>
+            Fx levering, opsætning, nedtagning og afhentning til en aftalt pris. Linjen står på aftalen og fakturaen.
+          </div>
+        </div>
+
         {/* ── Beløbet ── */}
         <div style={{ marginTop: "14px", background: "#fafafa", border: "1px solid #eee", borderRadius: "10px", padding: "10px 12px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "#555" }}>
@@ -384,7 +472,21 @@ function Editor({
               <span>−{booking.discount.pct}%</span>
             </div>
           )}
-          {!!outsideHoursFee && !manuel && <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "#555" }}><span>{outsideFeeLabel()}</span><span>{outsideHoursFee} kr</span></div>}
+          {!!beregnetGebyr && !manuel && (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "13px", color: fjernGebyr ? "#999" : "#555" }}>
+              <span style={{ textDecoration: fjernGebyr ? "line-through" : "none" }}>{outsideFeeLabel()}</span>
+              <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ textDecoration: fjernGebyr ? "line-through" : "none" }}>{beregnetGebyr} kr</span>
+                <button
+                  type="button"
+                  onClick={() => setFjernGebyr((v) => !v)}
+                  style={{ ...knap, padding: "2px 8px", fontSize: "12px", fontWeight: 600 }}
+                >
+                  {fjernGebyr ? "Gendan gebyret" : "Fjern gebyret"}
+                </button>
+              </span>
+            </div>
+          )}
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "15px", fontWeight: 800, marginTop: "4px" }}>
             <span>Ny total</span>
             <span>{nyTotal} kr</span>
