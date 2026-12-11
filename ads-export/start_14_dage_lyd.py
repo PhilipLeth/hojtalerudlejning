@@ -32,8 +32,16 @@ alligevel pauses.
 
 Yderområder og Performance Max forbliver pausede.
 
+Philip, 11. december: "Disse kan vel være OK: festlys, diskolys, discokugle,
+lyskæder, lysshow, uplights." Med --med-lys regnes de seks lyskategorier som
+kerne, og de 29 lysgrupper, der blev pauset 9. december (LYS_GRUPPER_9_DEC),
+tændes igen. Røgmaskine, festudstyr, festudlejning, festpakker og "Lyd og lys"
+er stadig uden for. Kør ret_priser_fra_arket.py --apply bagefter — lysgruppernes
+annoncer bærer gamle priser (festlys "fra 395" mod 195, lysshow 1.140 mod 500).
+
   python3 ads-export/start_14_dage_lyd.py            # tørkørsel
   python3 ads-export/start_14_dage_lyd.py --apply
+  python3 ads-export/start_14_dage_lyd.py --med-lys --apply
 """
 
 from __future__ import annotations
@@ -74,6 +82,45 @@ KERNE_GRUPPER = {
     "AG 8 - Speaker rental Copenhagen",
 }
 
+# Lys, som Philip sagde ja til 11. dec. Kun med --med-lys.
+LYS_KATEGORIER = {"Festlys", "Diskolys", "Discokugle", "Lyskæder", "Lysshow", "Uplights"}
+LYS_GRUPPER = {"AG 2 — Festlys & diskokugle", "AG 5 - Lyskæder", "AG 6 - Uplights"}
+# Præcis de lysgrupper scriptet pausede 9. dec — ikke AG 4 Discokugle, AG 10
+# Lysshow eller AG 29 Lyspakke, som var pausede i forvejen af andre grunde
+# (se pausede-grupper-uden-volumen).
+LYS_GRUPPER_9_DEC = {
+    "AAG115: Lyskæder — lej lyskæder til fest",
+    "AAG116: Lyskæder — lej lyskæder til bryllup",
+    "AAG139: Discokugle — lej diskokugle",
+    "AAG140: Discokugle — leje af diskokugle",
+    "AAG141: Discokugle — diskokugle leje",
+    "AAG142: Discokugle — diskokugle udlejning",
+    "AAG143: Diskolys — lej diskolys",
+    "AAG144: Diskolys — leje af diskolys",
+    "AAG145: Diskolys — diskolys leje",
+    "AAG146: Diskolys — diskolys udlejning",
+    "AAG147: Festlys — lej festlys",
+    "AAG148: Festlys — leje af festlys",
+    "AAG149: Festlys — festlys leje",
+    "AAG150: Festlys — festlys udlejning",
+    "AAG151: Lysshow — lej lysshow",
+    "AAG152: Lysshow — lysshow leje",
+    "AAG153: Uplights — lej uplight",
+    "AAG154: Uplights — uplight leje",
+    "AAG164: Festlys — lys til fest",
+    "AAG45: Lyskæder — lej lyskæde",
+    "AAG46: Lyskæder — leje af lyskæde",
+    "AAG47: Lyskæder — lyskæde leje",
+    "AAG48: Lyskæder — lyskæde udlejning",
+    "AAG61: Festlys — lej lys",
+    "AAG62: Festlys — leje af lys",
+    "AAG63: Festlys — lys leje",
+    "AAG64: Festlys — lys udlejning",
+    "AG 2 — Festlys & diskokugle",
+    "AG 5 - Lyskæder",
+    "AG 6 - Uplights",
+}
+
 logger = logging.getLogger("start_14_dage_lyd")
 
 
@@ -82,11 +129,13 @@ def kategori(navn: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def er_kerne(navn: str) -> bool:
-    if navn in KERNE_GRUPPER:
+def er_kerne(navn: str, med_lys: bool = False) -> bool:
+    grupper = KERNE_GRUPPER | (LYS_GRUPPER if med_lys else set())
+    kategorier = KERNE_KATEGORIER | (LYS_KATEGORIER if med_lys else set())
+    if navn in grupper:
         return True
     k = kategori(navn)
-    return k is not None and k in KERNE_KATEGORIER
+    return k is not None and k in kategorier
 
 
 def hent_tilstand(client):
@@ -128,6 +177,8 @@ def main() -> int:
     ap.add_argument("--config", default=os.environ.get("GOOGLE_ADS_YAML", DEFAULT_CONFIG))
     ap.add_argument("--budget", type=float, default=BUDGET_DKK)
     ap.add_argument("--slutdato", default=SLUTDATO)
+    ap.add_argument("--med-lys", action="store_true",
+                    help="Regn de seks lyskategorier som kerne og tænd de 29 lysgrupper fra 9. dec igen.")
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
 
@@ -150,9 +201,16 @@ def main() -> int:
         return 1
 
     taendte = [g for g in grupper if g["status"] == "ENABLED"]
-    skal_pauses = [g for g in taendte if not er_kerne(g["navn"])]
-    bliver = [g for g in taendte if er_kerne(g["navn"])]
+    skal_pauses = [g for g in taendte if not er_kerne(g["navn"], args.med_lys)]
+    bliver = [g for g in taendte if er_kerne(g["navn"], args.med_lys)]
+    skal_taendes = [g for g in grupper if args.med_lys and g["status"] == "PAUSED"
+                    and g["navn"] in LYS_GRUPPER_9_DEC]
     ukendte = sorted({kategori(g["navn"]) or g["navn"] for g in skal_pauses})
+    if args.med_lys:
+        mangler = LYS_GRUPPER_9_DEC - {g["navn"] for g in grupper}
+        if mangler:
+            logger.error("Lysgrupper findes ikke længere i kampagnen: %s", sorted(mangler))
+            return 1
 
     print(f"\n{kamp['navn']}")
     print(f"  status      {kamp['status']}  →  ENABLED")
@@ -165,6 +223,10 @@ def main() -> int:
     print(f"\n{len(skal_pauses)} grupper pauses ({', '.join(ukendte)}):")
     for g in skal_pauses:
         print(f"    {g['navn']}")
+    if args.med_lys:
+        print(f"\n{len(skal_taendes)} lysgrupper tændes igen:")
+        for g in skal_taendes:
+            print(f"    {g['navn']:<60} {g['bud']:>5.2f} kr")
     print(f"\n{len(grupper) - len(taendte)} grupper er allerede pausede og røres ikke.")
     print(f"\nForventet forbrug: {args.budget:.0f} kr × 14 dage ≈ {args.budget * 14:.0f} kr.")
 
@@ -195,6 +257,19 @@ def main() -> int:
                 customer_id=CUSTOMER_ID, operations=ops)
             logger.info("%d grupper pauset.", len(ops))
 
+        # 2b. Tænd lysgrupperne fra 9. dec igen (kun --med-lys).
+        if skal_taendes:
+            ops = []
+            for g in skal_taendes:
+                op = client.get_type("AdGroupOperation")
+                op.update.resource_name = g["rn"]
+                op.update.status = client.enums.AdGroupStatusEnum.ENABLED
+                client.copy_from(op.update_mask, FieldMask(paths=["status"]))
+                ops.append(op)
+            client.get_service("AdGroupService").mutate_ad_groups(
+                customer_id=CUSTOMER_ID, operations=ops)
+            logger.info("%d lysgrupper tændt.", len(ops))
+
         # 3. Slutdato og tænd.
         c_op = client.get_type("CampaignOperation")
         c_op.update.resource_name = kamp["rn"]
@@ -222,15 +297,20 @@ def main() -> int:
         fejl.append(f"budgettet er {kamp2['budget']:.2f} kr")
     if not (kamp2["slut"] or "").startswith(args.slutdato):
         fejl.append(f"slutdatoen er {kamp2['slut']!r}")
-    ikke_lyd = [g["navn"] for g in taendte2 if not er_kerne(g["navn"])]
+    ikke_lyd = [g["navn"] for g in taendte2 if not er_kerne(g["navn"], args.med_lys)]
     if ikke_lyd:
-        fejl.append(f"{len(ikke_lyd)} ikke-lyd-grupper er stadig tændte: {ikke_lyd[:3]}")
+        fejl.append(f"{len(ikke_lyd)} grupper uden for kernen er stadig tændte: {ikke_lyd[:3]}")
+    if args.med_lys:
+        slukkede_lys = [g["navn"] for g in grupper2
+                        if g["navn"] in LYS_GRUPPER_9_DEC and g["status"] != "ENABLED"]
+        if slukkede_lys:
+            fejl.append(f"{len(slukkede_lys)} lysgrupper er stadig pausede: {slukkede_lys[:3]}")
     if fejl:
         for f in fejl:
             logger.error("Verifikation: %s", f)
         return 1
     print(f"\nVerificeret: ENABLED, {kamp2['budget']:.0f} kr/dag til {kamp2['slut']}, "
-          f"{len(taendte2)} lydgrupper tændt, {len(grupper2) - len(taendte2)} pausede.")
+          f"{len(taendte2)} grupper tændt, {len(grupper2) - len(taendte2)} pausede.")
     print("Kør nu: python3 ads-export/ret_priser_fra_arket.py --apply")
     return 0
 
