@@ -1790,7 +1790,7 @@
         "Efter 22. dec: kampagnen stopper selv. Skal den køre videre, fjern slutdatoen (campaign.end_date_time) og sæt budgettet; de 44 grupper er stadig pausede."
       ],
       "lys_tilbage_2026_12_11": "Philip 11. dec: 'Disse kan vel være OK: festlys, diskolys, discokugle, lyskæder, lysshow, uplights.' start_14_dage_lyd.py --med-lys --apply tændte de 30 lysgrupper fra 9. dec igen (ikke AG 4 Discokugle, AG 10 Lysshow eller AG 29 Lyspakke, som var pausede i forvejen). ret_priser_fra_arket.py --apply bagefter: 19 annoncer erstattet (festlys 'fra 395' → 195, lysshow 1.140 → 500, uplights 4-pak 595 → 495, discokugle 545 → 345, diskolys-grupperne lander nu på /festlys i stedet for den udgåede /diskolys). 85 grupper tændt, 87 pausede. Budgettet er stadig 36 kr/dag — lys og lyd deler det nu. Stadig pauset med vilje: røgmaskine (5), festudstyr (4), festudlejning (2), festpakker (2) og AG 9 Lyd og lys.",
-    "api_note": "Google Ads API v23 kender ikke campaign.start_date/end_date længere — felterne hedder start_date_time/end_date_time og er strenge på formen 'YYYY-MM-DD HH:MM:SS'. Både GAQL og feltmasken skal bruge det nye navn."
+      "api_note": "Google Ads API v23 kender ikke campaign.start_date/end_date længere — felterne hedder start_date_time/end_date_time og er strenge på formen 'YYYY-MM-DD HH:MM:SS'. Både GAQL og feltmasken skal bruge det nye navn."
     },
     "customer_id": "3936363454",
     "mcc": "623-100-6021",
@@ -4555,5 +4555,32 @@
     ],
     "tests": "src/__tests__/ret-ordre-gebyr-og-fri-linje.test.tsx",
     "ikke_aendret": "Kundens eget bookingflow og serverens prisberegning ved booking er urørt; gebyret opkræves stadig automatisk, det er kun admin der kan slå det fra på den enkelte ordre."
+  },
+  "platform_tilslutning_2026_12_11": {
+    "beslutning": "lejhojtaler.dk er tilsluttet OpenOcean-platformen (platform.openocean.dk) som kunden Lejhøjtaler, så AI-synlighed, søgeordsplaceringer, sidefejl, hastighed og oppetid måles dér i stedet for ad hoc.",
+    "ids": {
+      "customerId": "1f34f0cd-59db-4319-9653-84fe1e33810e",
+      "resourceId": "b0e04cd4-1cb9-4e84-a00c-a8cf8f767e43",
+      "siteId": "dca7432c-7ca6-445b-81b3-eb68b8902f0e"
+    },
+    "verificering": "Mærket <meta name=\"signal-verification\"> i <head> i src/app/layout.tsx. Fjernes det, mister platformen adgangen til sitet. Hashen er bundet til domænet og er ikke hemmelig.",
+    "opsat": [
+      "Oppetidskontrol af / hvert døgn (minimum på free-tier).",
+      "11 AI-synlighedsspørgsmål (5 platformens egne + 6 vores), ugentlig måling mod gpt-6.",
+      "9 søgeord med målside: lej højtaler, leje højtaler københavn, højtaler udlejning, leje/lej soundboks, leje festlys, leje lydanlæg, lej mikrofon, speaker rental copenhagen.",
+      "Search Console- og Google Ads-apps er installeret men kræver Philips Google-login i platformen (authorization_required)."
+    ],
+    "baseline_2026_12_11": {
+      "ai_synlighed": "8 af 9 besvarede spørgsmål nævner og citerer lejhojtaler.dk. Undtagelsen er 'leje Soundboks i stedet for at købe', hvor gpt-6 nævner partyboks.dk, udlejningsoundboks.dk, lej-soundboks.dk, sbkbh.dk og lejdinlyd.dk — ikke os.",
+      "soegeord": "'leje højtaler københavn' = plads 15 (/lej-hojtaler); bedrefest.dk, rentay.dk og hygglo.dk fylder top 10. Øvrige 8 målinger fejlede ved første kørsel (udbyderkapacitet) og skal køres igen enkeltvis.",
+      "hastighed_mobil": "Lighthouse performance 80, accessibility 96, SEO 100, best practices 77. LCP 3,3 s og TBT 500 ms er de to tal at arbejde med.",
+      "sidefejl": "0 fejl på de første 70 sider; kun /book og /en/book har advarsel (noindex + ingen H1), begge med vilje.",
+      "ai_agentparathed": "ora.ai 46/100 (D). Scoren måler mod MCP/API-standarder, der ikke gælder en lejebutik. Reelle fund: llms.txt er 48.000 tegn (anbefalet <30.000 som indeks + llms-full.txt), ingen pris fundet på forsiden, og:type mangler, ingen privatlivsside som trust-anchor, sameAs peger kun på g.page."
+    },
+    "naeste": [
+      "Philip logger ind i platformen og godkender Search Console og Google Ads for Lejhøjtaler.",
+      "Kør de 8 fejlede søgeordsmålinger enkeltvis.",
+      "Overvej: forkort llms.txt til et indeks, tilføj og:type og en privatlivsside, og skriv Soundboks-leje-siden så AI-svar om 'leje i stedet for at købe' kan citere den."
+    ]
   }
 }
