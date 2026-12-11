@@ -73,6 +73,13 @@ export default function RootLayout({
   return (
     <html lang="da">
       <head>
+        {/* Ejerskabsmærke til OpenOcean-platformen (Signal). Uden det kan
+            platformen hverken måle AI-synlighed, søgeord eller sidefejl for
+            sitet. Hashen er bundet til lejhojtaler.dk og er ikke hemmelig. */}
+        <meta
+          name="signal-verification"
+          content="1f0c880b6f3e7247d9ce4199c22df8a9d536f0b326eeb7de91a252df56edd623"
+        />
         {/* Hero'en er LCP-elementet på produktsiderne, kategorisiderne og
             anledningssiderne, men den er sat som CSS-baggrund, så browseren
             opdager den først når stylesheetet er parset og layoutet lagt.
